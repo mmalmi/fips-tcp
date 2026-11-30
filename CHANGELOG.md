@@ -1,5 +1,11 @@
 # Changelog
 
+## TCP endpoint 0.2.59 and file transfer 0.1.10 - 2026-11-30
+
+Use FIPS core 0.4.125 (security hardening, hot-path improvements, and crates.io
+build.rs caching fix) and retain the unchanged file-transfer snapshot
+optimization.
+
 ## TCP endpoint 0.2.58 and file transfer 0.1.8 - 2026-11-18
 
 Use FIPS core 0.4.124 so connections can try the other IP address family
