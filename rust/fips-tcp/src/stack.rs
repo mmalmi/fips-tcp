@@ -24,6 +24,7 @@ pub struct Stack<P> {
     listeners: HashSet<u16>,
     accepts: HashMap<u16, VecDeque<ConnectionId>>,
     connections: HashMap<ConnectionId, Connection<P>>,
+    timer_connections: HashSet<ConnectionId>,
     lookup: HashMap<ConnectionKey<P>, ConnectionId>,
     outbound: Vec<Outbound<P>>,
     next_connection_id: u64,
@@ -43,6 +44,7 @@ where
             listeners: HashSet::new(),
             accepts: HashMap::new(),
             connections: HashMap::new(),
+            timer_connections: HashSet::new(),
             lookup: HashMap::new(),
             outbound: Vec::new(),
             next_connection_id: 1,
@@ -113,6 +115,7 @@ where
             Connection::client(peer, local_port, remote_port, isn, now_ms, &self.config);
         self.lookup.insert(key, id);
         self.connections.insert(id, connection);
+        self.sync_timer_connection(id);
         self.emit(id, segments)?;
         Ok(id)
     }
@@ -141,6 +144,7 @@ where
                 Connection::server(peer, &segment, isn, now_ms, &self.config);
             self.lookup.insert(key, id);
             self.connections.insert(id, connection);
+            self.sync_timer_connection(id);
             self.emit(id, segments)?;
             return Ok(());
         } else {
@@ -182,20 +186,28 @@ where
         self.emit(id, update.segments)?;
         if update.closed {
             self.remove_connection(id);
+        } else {
+            self.sync_timer_connection(id);
         }
         Ok(())
     }
 
     pub fn poll(&mut self, now_ms: u64) {
-        let ids: Vec<_> = self.connections.keys().copied().collect();
+        if self.timer_connections.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = self.timer_connections.iter().copied().collect();
         for id in ids {
             let Some(connection) = self.connections.get_mut(&id) else {
+                self.timer_connections.remove(&id);
                 continue;
             };
             let update = connection.poll(now_ms, &self.config);
             let _ = self.emit(id, update.segments);
             if update.closed {
                 self.remove_connection(id);
+            } else {
+                self.sync_timer_connection(id);
             }
         }
     }
@@ -234,6 +246,8 @@ where
         self.emit(id, update.segments)?;
         if update.closed {
             self.remove_connection(id);
+        } else {
+            self.sync_timer_connection(id);
         }
         Ok(())
     }
@@ -296,7 +310,20 @@ where
         Ok(())
     }
 
+    fn sync_timer_connection(&mut self, id: ConnectionId) {
+        if self
+            .connections
+            .get(&id)
+            .is_some_and(Connection::has_active_timer)
+        {
+            self.timer_connections.insert(id);
+        } else {
+            self.timer_connections.remove(&id);
+        }
+    }
+
     fn remove_connection(&mut self, id: ConnectionId) {
+        self.timer_connections.remove(&id);
         if let Some(connection) = self.connections.remove(&id) {
             self.lookup.remove(&ConnectionKey {
                 peer: connection.peer,

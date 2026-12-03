@@ -6,8 +6,12 @@ impl<P: Clone + Eq + Hash> Stack<P> {
     /// input or application work; unread application bytes do not need polling.
     /// A returned time at or before `now_ms` should be polled immediately.
     pub fn next_poll_at(&self, now_ms: u64) -> Option<u64> {
-        self.connections
-            .values()
+        if self.timer_connections.is_empty() {
+            return None;
+        }
+        self.timer_connections
+            .iter()
+            .filter_map(|id| self.connections.get(id))
             .filter_map(|connection| connection.next_poll_at(now_ms, &self.config))
             .min()
     }
@@ -22,6 +26,13 @@ impl<P: Clone> Connection<P> {
         }
     }
 
+    fn has_active_timer(&self) -> bool {
+        !self.unacked.is_empty()
+            || !self.send_queue.is_empty()
+            || self.close_deadline().is_some()
+            || (self.remote_window == 0 && self.close_requested)
+    }
+
     fn has_probe_payload(&self) -> bool {
         !self.send_queue.is_empty()
             || self
@@ -31,12 +42,18 @@ impl<P: Clone> Connection<P> {
     }
 
     fn next_poll_at(&self, now_ms: u64, config: &Config) -> Option<u64> {
-        let payload = self.has_probe_payload();
-        let transport = if self.remote_window == 0 && (self.close_requested || payload) {
-            // A close alone cannot produce a zero-window probe. Wait for input
-            // instead of repeatedly waking on a deadline that cannot advance.
-            (payload || self.zero_window_probes >= config.max_retransmissions)
-                .then_some(self.next_zero_window_probe_ms.unwrap_or(now_ms))
+        let transport = if self.remote_window == 0 {
+            let payload = self.has_probe_payload();
+            if self.close_requested || payload {
+                // A close alone cannot produce a zero-window probe. Wait for input
+                // instead of repeatedly waking on a deadline that cannot advance.
+                (payload || self.zero_window_probes >= config.max_retransmissions)
+                    .then_some(self.next_zero_window_probe_ms.unwrap_or(now_ms))
+            } else {
+                self.unacked
+                    .front()
+                    .map(|oldest| oldest.sent_at_ms.saturating_add(self.rtt.timeout_ms()))
+            }
         } else {
             self.unacked
                 .front()

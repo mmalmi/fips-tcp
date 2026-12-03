@@ -16,6 +16,7 @@ where
             .ok_or(StackError::UnknownConnection)?;
         let (accepted, segments) = connection.write(bytes, now_ms, &self.config)?;
         let marker = connection.send_progress.marker(id);
+        self.sync_timer_connection(id);
         self.emit(id, segments)?;
         Ok((accepted, marker))
     }

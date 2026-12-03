@@ -1,5 +1,10 @@
 # Changelog
 
+## TCP core 0.2.7, TCP endpoint 0.2.61, and file transfer 0.1.12 - 2026-12-04
+
+- Track timer-active connections in `fips-tcp` `Stack` (`next_poll_at` and `poll` now scan only timer-active connections instead of all established streams) and guard `Connection::has_probe_payload()` behind `remote_window == 0`.
+- Adopt FIPS core `0.4.127` in `nvpn-fips-tcp-endpoint 0.2.61` and `nvpn-fips-file-transfer 0.1.12`, keeping the TCP/FIPS wire format unchanged.
+
 ## TCP endpoint 0.2.60 and file transfer 0.1.11 - 2026-12-03
 
 Use FIPS core 0.4.126 (word-wide Bloom union, zero-clone unchanged periodic
