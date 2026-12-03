@@ -1,5 +1,12 @@
 # Changelog
 
+## TCP endpoint 0.2.60 and file transfer 0.1.11 - 2026-12-03
+
+Use FIPS core 0.4.126 (word-wide Bloom union, zero-clone unchanged periodic
+FilterAnnounce skip, cooperative slow-maintenance deadline slicing, and reused
+Linux UDP recvmmsg batch scratch). Keep TCP core 0.2.6 and the TCP/FIPS wire
+format.
+
 ## TCP endpoint 0.2.59 and file transfer 0.1.10 - 2026-11-30
 
 Use FIPS core 0.4.125 (security hardening, hot-path improvements, and crates.io
