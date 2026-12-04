@@ -117,11 +117,11 @@ impl Runtime {
             return false;
         }
         if r.incoming {
-            r.peer.as_deref() == Some(&peer.npub())
+            r.peer.as_deref().is_some_and(|p| disk::matches_peer(p, peer))
         } else {
             (r.in_band || self.active.contains(&r.id))
-                && r.peers.contains(&peer.npub())
-                && r.peer.as_ref().is_none_or(|p| *p == peer.npub())
+                && r.peers.iter().any(|p| disk::matches_peer(p, peer))
+                && r.peer.as_deref().is_none_or(|p| disk::matches_peer(p, peer))
         }
     }
     fn terminal(&mut self, id: &str, status: TransferStatus, error: Option<String>) -> Result<()> {
@@ -292,7 +292,7 @@ impl Runtime {
         {
             return Err("Receiving device must resume this transfer".into());
         }
-        let peer = PeerIdentity::from_npub(
+        let peer = PeerIdentity::from_pubkey_str(
             r.peer
                 .as_ref()
                 .or_else(|| r.peers.first())
@@ -330,7 +330,7 @@ impl Runtime {
                 files,
                 in_band,
             } => {
-                let names = peers.iter().map(PeerIdentity::npub).collect::<Vec<_>>();
+                let names = peers.iter().map(PeerIdentity::pubkey_hex).collect::<Vec<_>>();
                 if let Some(old) = self.store.records.get(&id) {
                     if old.incoming
                         || old.token != token
@@ -393,7 +393,7 @@ impl Runtime {
             } => {
                 if let Some(old) = self.store.records.get(&id) {
                     if !old.incoming
-                        || old.peer.as_deref() != Some(&peer.npub())
+                        || old.peer.as_deref().is_none_or(|p| !disk::matches_peer(p, peer))
                         || old.token != token
                         || wire::manifest_hash(&old.manifest())?
                             != wire::manifest_hash(
@@ -419,7 +419,7 @@ impl Runtime {
                         token,
                         files,
                         peers: vec![],
-                        peer: Some(peer.npub()),
+                        peer: Some(peer.pubkey_hex()),
                         incoming: true,
                         in_band: false,
                         resumable,

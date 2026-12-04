@@ -341,12 +341,7 @@ pub async fn start(
     ))
 }
 pub fn peer_hex(peer: PeerIdentity) -> String {
-    let hex = peer.pubkey().to_string();
-    if hex.len() == 66 {
-        hex[2..].to_owned()
-    } else {
-        hex
-    }
+    peer.pubkey_hex()
 }
 pub fn directory_destination(directory: PathBuf) -> Arc<dyn Destination> {
     Arc::new(disk::DirectoryDestination::new(directory))

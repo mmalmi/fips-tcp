@@ -48,7 +48,7 @@ impl Runtime {
                 }
                 if let Some(r) = self.store.records.get(&id) {
                     if !r.incoming
-                        || r.peer.as_deref() != Some(&c.peer.npub())
+                        || r.peer.as_deref().is_none_or(|p| !disk::matches_peer(p, c.peer))
                         || r.token != token
                         || r.manifest() != files
                         || r.expires <= disk::now()
@@ -106,7 +106,7 @@ impl Runtime {
                         token,
                         files: transfer_files,
                         peers: vec![],
-                        peer: Some(c.peer.npub()),
+                        peer: Some(c.peer.pubkey_hex()),
                         incoming: true,
                         in_band: true,
                         resumable: true,
@@ -171,7 +171,7 @@ impl Runtime {
                     return Err("File offer unavailable".into());
                 }
                 c.id = id.clone();
-                r.peer = Some(c.peer.npub());
+                r.peer = Some(c.peer.pubkey_hex());
                 r.resumable = false;
                 if decline {
                     r.status = TransferStatus::Declined;

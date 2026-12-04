@@ -109,7 +109,7 @@ impl Runtime {
                 if !self.authorized(&r, c.peer) {
                     return Err("Device authorization changed".into());
                 }
-                r.peer = Some(c.peer.npub());
+                r.peer = Some(c.peer.pubkey_hex());
                 r.resumable = true;
                 r.offset = *offset;
                 if r.status != TransferStatus::Completed {

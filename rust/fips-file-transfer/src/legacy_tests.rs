@@ -57,7 +57,7 @@ impl Peer {
                 .await
                 .unwrap(),
         );
-        let identity = PeerIdentity::from_npub(endpoint.npub()).unwrap();
+        let identity = endpoint.identity();
         let (tx, events) = flume::unbounded();
         let state = tempfile::tempdir().unwrap();
         let (sender, task) = start(endpoint.clone(), state.path().into(), tx)
@@ -82,7 +82,7 @@ impl Peer {
                     .await
                     .unwrap()
                     .iter()
-                    .any(|p| p.connected && p.npub == other.endpoint.npub())
+                    .any(|p| p.connected && p.identity.pubkey_bytes() == other.identity.pubkey_bytes())
                 {
                     break;
                 }

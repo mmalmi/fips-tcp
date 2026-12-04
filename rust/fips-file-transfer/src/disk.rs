@@ -44,6 +44,11 @@ pub(crate) struct Record {
     #[serde(default)]
     pub export_pending: bool,
 }
+pub(crate) fn matches_peer(stored: &str, peer: PeerIdentity) -> bool {
+    PeerIdentity::from_pubkey_str(stored)
+        .is_ok_and(|parsed| parsed.pubkey_bytes() == peer.pubkey_bytes())
+}
+
 impl Record {
     pub fn manifest(&self) -> Vec<ManifestFile> {
         self.files.iter().map(TransferFile::manifest).collect()
@@ -52,7 +57,7 @@ impl Record {
         self.files.iter().map(|f| f.size_bytes).sum()
     }
     pub fn peer_identity(&self) -> Result<PeerIdentity> {
-        PeerIdentity::from_npub(
+        PeerIdentity::from_pubkey_str(
             self.peer
                 .as_deref()
                 .ok_or("Receiving device is not selected")?,
@@ -69,7 +74,7 @@ impl Record {
                     None
                 }
             })
-            .and_then(|peer| PeerIdentity::from_npub(peer).ok())
+            .and_then(|peer| PeerIdentity::from_pubkey_str(peer).ok())
             .map(crate::peer_hex)
             .unwrap_or_default()
     }
