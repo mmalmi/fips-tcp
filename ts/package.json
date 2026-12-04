@@ -1,6 +1,6 @@
 {
   "name": "@fips/tcp",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "TCP reliable streams over authenticated FIPS datagrams",
   "type": "module",
   "main": "dist/index.js",
@@ -11,7 +11,10 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "license": "0BSD",
   "repository": {
     "type": "git",

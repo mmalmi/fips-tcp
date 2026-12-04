@@ -8,6 +8,7 @@ import { AckOutcome, ConnectionUpdate, isDuplicateAckCandidate, openUpdate, Reas
 import { PersistTimer } from "./persist.js";
 import { resetAction } from "./reset.js";
 import { SendProgress } from "./marker.js";
+import { ByteQueue } from "./byte-queue.js";
 
 export class Connection {
   state: State;
@@ -23,8 +24,8 @@ export class Connection {
   private mss: number;
   private readonly receiveCapacity: number;
   private readonly maxTransmissions: number;
-  private readonly sendQueue: number[] = [];
-  private readonly recvQueue: number[] = [];
+  private readonly sendQueue = new ByteQueue();
+  private readonly recvQueue = new ByteQueue();
   private readonly reassembly: ReassemblySegment[] = [];
   private readonly unacked: TrackedSegment[] = [];
   private readonly rtt: RttEstimator;
@@ -192,7 +193,7 @@ export class Connection {
     const buffered =
       this.sendQueue.length + this.unacked.reduce((sum, segment) => sum + segment.payload.length, 0);
     const accepted = Math.min(bytes.length, Math.max(0, config.sendBuffer - buffered));
-    for (const byte of bytes.subarray(0, accepted)) this.sendQueue.push(byte);
+    this.sendQueue.push(bytes.subarray(0, accepted));
     this.sendProgress.accept(accepted);
     return [accepted, this.flushData(nowMs)];
   }
@@ -201,7 +202,7 @@ export class Connection {
     if (!Number.isSafeInteger(max) || max < 0) throw new Error("read maximum must be non-negative");
     const previousWindow = this.availableWindow();
     const count = Math.min(max, this.recvQueue.length);
-    const bytes = Uint8Array.from(this.recvQueue.splice(0, count));
+    const bytes = this.recvQueue.take(count);
     const shouldUpdate =
       count > 0 &&
       this.availableWindow() > previousWindow &&
@@ -359,7 +360,7 @@ export class Connection {
         segment.seq = this.recvNxt;
       }
       const accepted = Math.min(config.receiveBuffer - this.recvQueue.length, segment.payload.length);
-      for (const byte of segment.payload.subarray(0, accepted)) this.recvQueue.push(byte);
+      this.recvQueue.push(segment.payload.subarray(0, accepted));
       this.recvNxt = u32(this.recvNxt + accepted);
       segment.payload = segment.payload.slice(accepted);
       if (segment.payload.length > 0) {
@@ -424,7 +425,7 @@ export class Connection {
       const available = Math.max(0, window - inFlight);
       if (available === 0 || this.sendQueue.length === 0) break;
       const count = Math.min(available, this.mss, this.sendQueue.length);
-      const payload = Uint8Array.from(this.sendQueue.splice(0, count));
+      const payload = this.sendQueue.take(count);
       output.push(this.sendTracked(new FlagSet(Flags.Ack | Flags.Psh), payload, nowMs));
     }
     if (this.closeRequested && this.sendQueue.length === 0) {
