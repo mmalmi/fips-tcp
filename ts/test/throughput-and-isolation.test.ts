@@ -71,6 +71,47 @@ describe("FIPS/TCP throughput and cross-peer isolation", () => {
     }
   });
 
+  test("write and writeWithMarker propagate peer sendDatagram errors without breaking other peers", async () => {
+    const services = new Map<string, Map<number, (ctx: FipsServiceContext) => Promise<void> | void>>();
+    let failPeerB = false;
+    const makeEndpoint = (selfId: string): FipsDatagramEndpoint => ({
+      registerService(port, handler) {
+        let map = services.get(selfId);
+        if (!map) { map = new Map(); services.set(selfId, map); }
+        map.set(port, handler);
+        return () => map?.delete(port);
+      },
+      async sendDatagram(args) {
+        if (selfId === "peer-a" && args.dst === "peer-b" && failPeerB) {
+          throw new Error("no route to the recipient");
+        }
+        const handler = services.get(args.dst)?.get(args.dstPort);
+        if (!handler) throw new Error(`no handler for ${args.dst}`);
+        queueMicrotask(() => void handler({
+          src: selfId, srcPort: args.srcPort ?? 0, dstPort: args.dstPort, payload: args.payload.slice(),
+        }));
+      },
+    });
+    const port = 39_019;
+    const a = new FipsTcpEndpoint(makeEndpoint("peer-a"), port, {}, 1n);
+    const b = new FipsTcpEndpoint(makeEndpoint("peer-b"), port, {}, 2n);
+    const c = new FipsTcpEndpoint(makeEndpoint("peer-c"), port, {}, 3n);
+    try {
+      const connB = await a.connect("peer-b");
+      const connC = await a.connect("peer-c");
+      for (let i = 0; i < 50 && (await a.state(connB) !== State.Established || await a.state(connC) !== State.Established); i += 1) {
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      failPeerB = true;
+      await expect(a.writeWithMarker(connB, new Uint8Array(64).fill(1))).rejects.toThrow("no route to the recipient");
+      await expect(a.write(connB, new Uint8Array(64).fill(2))).rejects.toThrow("no route to the recipient");
+      // Healthy peer-c continues working unaffected.
+      await expect(a.write(connC, new Uint8Array(64).fill(3))).resolves.toBe(64);
+    } finally {
+      await Promise.all([a.dispose(), b.dispose(), c.dispose()]);
+    }
+  });
+
   test("RFC 7323 window scale, IW10, and ACK coalescing expand flight and cut ACK packets", () => {
     const fastConfig = {
       receiveBuffer: 512 * 1024,

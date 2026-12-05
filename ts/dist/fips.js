@@ -51,13 +51,13 @@ export class FipsTcpEndpoint {
     }
     async write(id, bytes, nowMs = Date.now()) {
         const accepted = this.stack.write(id, bytes, nowMs);
-        await this.flush(false);
+        await this.flush(true);
         return accepted;
     }
     /** Accept payload and return an opaque cumulative TCP-ACK boundary. */
     async writeWithMarker(id, bytes, nowMs = Date.now()) {
         const result = this.stack.writeWithMarker(id, bytes, nowMs);
-        await this.flush(false);
+        await this.flush(true);
         return result;
     }
     async markerStatus(marker) {
@@ -65,17 +65,17 @@ export class FipsTcpEndpoint {
     }
     async read(id, max, nowMs = Date.now()) {
         const bytes = this.stack.read(id, max, nowMs);
-        await this.flush(false);
+        await this.flush(true);
         return bytes;
     }
     async close(id, nowMs = Date.now()) {
         this.stack.close(id, nowMs);
-        await this.flush(false);
+        await this.flush(true);
     }
     /** Abort a stream after an application-level graceful shutdown deadline. */
     async abort(id) {
         this.stack.abort(id);
-        await this.flush(false);
+        await this.flush(true);
     }
     async poll(nowMs = Date.now()) {
         this.stack.poll(nowMs);

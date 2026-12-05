@@ -93,7 +93,7 @@ export class FipsTcpEndpoint {
 
   async write(id: ConnectionId, bytes: Uint8Array, nowMs = Date.now()): Promise<number> {
     const accepted = this.stack.write(id, bytes, nowMs);
-    await this.flush(false);
+    await this.flush(true);
     return accepted;
   }
 
@@ -104,7 +104,7 @@ export class FipsTcpEndpoint {
     nowMs = Date.now(),
   ): Promise<WriteWithMarkerResult> {
     const result = this.stack.writeWithMarker(id, bytes, nowMs);
-    await this.flush(false);
+    await this.flush(true);
     return result;
   }
 
@@ -114,19 +114,19 @@ export class FipsTcpEndpoint {
 
   async read(id: ConnectionId, max: number, nowMs = Date.now()): Promise<Uint8Array> {
     const bytes = this.stack.read(id, max, nowMs);
-    await this.flush(false);
+    await this.flush(true);
     return bytes;
   }
 
   async close(id: ConnectionId, nowMs = Date.now()): Promise<void> {
     this.stack.close(id, nowMs);
-    await this.flush(false);
+    await this.flush(true);
   }
 
   /** Abort a stream after an application-level graceful shutdown deadline. */
   async abort(id: ConnectionId): Promise<void> {
     this.stack.abort(id);
-    await this.flush(false);
+    await this.flush(true);
   }
 
   async poll(nowMs = Date.now()): Promise<void> {
