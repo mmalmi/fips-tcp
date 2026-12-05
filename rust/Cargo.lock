@@ -1508,9 +1508,9 @@ dependencies = [
 
 [[package]]
 name = "nvpn-fips-core"
-version = "0.4.129"
+version = "0.4.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43717ba924236fa156ad36ac53d8423ff4451baa03d1810a59b391638199fc28"
+checksum = "9b68445f5c6fdd86eaa1dbb909ee7a7b80e5e7e2cd936070968e9303dc3e4067"
 dependencies = [
  "async-wsocket",
  "base64",
@@ -1556,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "nvpn-fips-file-transfer"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "flume",
  "libc",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "nvpn-fips-tcp-endpoint"
-version = "0.2.63"
+version = "0.2.64"
 dependencies = [
  "nvpn-fips-core",
  "nvpn-fips-tcp",
