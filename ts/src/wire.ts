@@ -33,6 +33,7 @@ export enum TcpOptionKind {
   EndOfList = "end",
   NoOperation = "nop",
   MaxSegmentSize = "mss",
+  WindowScale = "window-scale",
   FipsVersion = "fips-version",
   Unknown = "unknown",
 }
@@ -41,6 +42,7 @@ export type TcpOption =
   | { kind: TcpOptionKind.EndOfList }
   | { kind: TcpOptionKind.NoOperation }
   | { kind: TcpOptionKind.MaxSegmentSize; value: number }
+  | { kind: TcpOptionKind.WindowScale; shift: number }
   | { kind: TcpOptionKind.FipsVersion; version: number; reserved: number }
   | { kind: TcpOptionKind.Unknown; wireKind: number; data: Uint8Array };
 
@@ -107,6 +109,11 @@ export class Segment {
 
   maxSegmentSize(): number | undefined {
     return this.options.find((option) => option.kind === TcpOptionKind.MaxSegmentSize)?.value;
+  }
+
+  windowScale(): number | undefined {
+    const option = this.options.find((item) => item.kind === TcpOptionKind.WindowScale);
+    return option?.kind === TcpOptionKind.WindowScale ? option.shift : undefined;
   }
 
   sequenceLength(): number {
@@ -181,6 +188,12 @@ function encodeOption(option: TcpOption): Uint8Array {
       checkU16(option.value, "MSS");
       return Uint8Array.of(2, 4, option.value >>> 8, option.value & 0xff);
     }
+    case TcpOptionKind.WindowScale: {
+      if (!Number.isInteger(option.shift) || option.shift < 0 || option.shift > 14) {
+        throw new Error("window scale shift must be between 0 and 14");
+      }
+      return Uint8Array.of(3, 3, option.shift);
+    }
     case TcpOptionKind.FipsVersion:
       return Uint8Array.of(FIPS_OPTION_KIND, 4, option.version, option.reserved);
     case TcpOptionKind.Unknown: {
@@ -213,6 +226,9 @@ function decodeOptions(bytes: Uint8Array): TcpOption[] {
     if (kind === 2) {
       if (length !== 4) throw new Error("malformed MSS option");
       options.push({ kind: TcpOptionKind.MaxSegmentSize, value: (data[0]! << 8) | data[1]! });
+    } else if (kind === 3) {
+      if (length !== 3) throw new Error("malformed window scale option");
+      options.push({ kind: TcpOptionKind.WindowScale, shift: Math.min(14, data[0]!) });
     } else if (kind === FIPS_OPTION_KIND) {
       if (length !== 4) throw new Error("malformed TCP/FIPS version option");
       options.push({ kind: TcpOptionKind.FipsVersion, version: data[0]!, reserved: data[1]! });

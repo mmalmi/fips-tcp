@@ -24,7 +24,8 @@ export declare class FipsTcpEndpoint {
     private readonly fspServicePort;
     private readonly stack;
     private readonly unregister;
-    private operation;
+    private readonly peerQueues;
+    private disposed;
     constructor(endpoint: FipsDatagramEndpoint, fspServicePort: number, config?: Partial<Config>, isnSeed?: bigint | number);
     accept(): Promise<ConnectionId | undefined>;
     /** Local allocation priority over authenticated identities, not authorization. */
@@ -47,5 +48,6 @@ export declare class FipsTcpEndpoint {
     ports(id: ConnectionId): Promise<readonly [number, number] | undefined>;
     dispose(): Promise<void>;
     private flush;
-    private enqueue;
+    private dispatchOutbound;
+    private drainPeerQueue;
 }

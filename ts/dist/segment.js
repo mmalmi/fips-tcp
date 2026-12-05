@@ -1,6 +1,15 @@
 import { u32 } from "./seq.js";
 import { FIPS_VERSION, FlagSet, Flags, Segment, TcpOptionKind } from "./wire.js";
-export function buildSegment(localPort, remotePort, seq, ack, window, mss, flags, payload) {
+export function buildSegment(localPort, remotePort, seq, ack, window, mss, flags, payload, windowScale) {
+    const options = flags.has(Flags.Syn)
+        ? [
+            { kind: TcpOptionKind.MaxSegmentSize, value: mss },
+            { kind: TcpOptionKind.FipsVersion, version: FIPS_VERSION, reserved: 0 },
+            ...(windowScale !== undefined
+                ? [{ kind: TcpOptionKind.WindowScale, shift: windowScale }]
+                : []),
+        ]
+        : [];
     return new Segment({
         srcPort: localPort,
         dstPort: remotePort,
@@ -8,12 +17,7 @@ export function buildSegment(localPort, remotePort, seq, ack, window, mss, flags
         ...(flags.has(Flags.Ack) ? { ack } : {}),
         flags,
         window,
-        options: flags.has(Flags.Syn)
-            ? [
-                { kind: TcpOptionKind.MaxSegmentSize, value: mss },
-                { kind: TcpOptionKind.FipsVersion, version: FIPS_VERSION, reserved: 0 },
-            ]
-            : [],
+        options,
         payload,
     });
 }

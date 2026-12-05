@@ -15,6 +15,12 @@ export interface Config {
   /** Maximum retention after the peer ACKs our FIN without sending its FIN. */
   finWait2Ms: number;
   timeWaitMs: number;
+  /** Initial congestion window in MSS multiples (default 2; RFC 6928 uses 10). */
+  initialCwndSegments: number;
+  /** Minimum newly freed receive window before read() emits an unsolicited ACK (default 1). */
+  windowUpdateMinBytes: number;
+  /** Emit an ACK after this many in-order full-sized data segments (default 1; RFC 9293 uses 2). */
+  ackEverySegments: number;
 }
 
 export const DEFAULT_CONFIG: Readonly<Config> = Object.freeze({
@@ -30,7 +36,13 @@ export const DEFAULT_CONFIG: Readonly<Config> = Object.freeze({
   maxRetransmissions: 8,
   finWait2Ms: 60_000,
   timeWaitMs: 30_000,
+  initialCwndSegments: 2,
+  windowUpdateMinBytes: 1,
+  ackEverySegments: 1,
 });
+
+export const MAX_WINDOW_SCALE_SHIFT = 14;
+export const MAX_RECEIVE_BUFFER = 0xffff << MAX_WINDOW_SCALE_SHIFT;
 
 export enum State {
   SynSent = "syn-sent",
@@ -60,7 +72,14 @@ export function makeConfig(overrides: Partial<Config> = {}): Config {
   positiveInteger(config.mss, "MSS");
   if (config.mss > 0xffff) throw new Error("MSS must fit in a u16");
   positiveInteger(config.receiveBuffer, "receive buffer");
-  if (config.receiveBuffer > 0xffff) throw new Error("receive buffer must be at most 65535 bytes");
+  if (config.receiveBuffer > MAX_RECEIVE_BUFFER) {
+    throw new Error(`receive buffer must be at most ${MAX_RECEIVE_BUFFER} bytes`);
+  }
+  positiveInteger(config.initialCwndSegments, "initial congestion window");
+  if (config.initialCwndSegments > 64) throw new Error("initial congestion window must be at most 64 segments");
+  positiveInteger(config.windowUpdateMinBytes, "window update threshold");
+  positiveInteger(config.ackEverySegments, "ACK cadence");
+  if (config.ackEverySegments > 16) throw new Error("ACK cadence must be at most 16 segments");
   positiveInteger(config.sendBuffer, "send buffer");
   positiveInteger(config.maxConnections, "connection limit");
   positiveInteger(config.maxConnectionsPerPeer, "per-peer connection limit");

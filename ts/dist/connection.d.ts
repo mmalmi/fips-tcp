@@ -16,6 +16,15 @@ export declare class Connection {
     private mss;
     private readonly receiveCapacity;
     private readonly maxTransmissions;
+    private readonly windowUpdateMinBytes;
+    private readonly ackEverySegments;
+    private readonly offeredWindowScale;
+    private synAckWindowScale;
+    private recvWindowShift;
+    private sendWindowShift;
+    private lastAdvertisedWindow;
+    private unackedDataSegments;
+    private unackedBytes;
     private readonly sendQueue;
     private readonly recvQueue;
     private readonly reassembly;
@@ -51,6 +60,7 @@ export declare class Connection {
     private hasZeroWindowWork;
     private zeroWindowProbe;
     private updateRemoteWindow;
+    private scaledWindow;
     private segment;
     private ackSegment;
     private segmentFor;

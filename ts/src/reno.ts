@@ -4,8 +4,12 @@ export class Reno {
   private inFastRecovery = false;
   private inRtoRecovery = false;
 
-  constructor(private mss: number) {
-    this.cwnd = mss * 2;
+  constructor(
+    private mss: number,
+    private readonly initialCwndSegments = 2,
+    private readonly maxSlowStartIncrementMss = 1,
+  ) {
+    this.cwnd = mss * initialCwndSegments;
   }
 
   window(): number {
@@ -13,8 +17,9 @@ export class Reno {
   }
 
   setMss(mss: number): void {
+    const atInitial = this.cwnd === this.mss * this.initialCwndSegments;
     this.mss = Math.max(1, mss);
-    this.cwnd = Math.max(this.cwnd, this.mss);
+    this.cwnd = atInitial ? this.mss * this.initialCwndSegments : Math.max(this.cwnd, this.mss);
   }
 
   onAck(acked: number): void {
@@ -25,10 +30,11 @@ export class Reno {
       this.cwnd = this.ssthresh;
       return;
     }
+    const caSegments = Math.max(1, Math.min(this.maxSlowStartIncrementMss, Math.floor(acked / this.mss)));
     const increment =
       this.cwnd < this.ssthresh
-        ? Math.min(acked, this.mss)
-        : Math.max(1, Math.floor((this.mss * this.mss) / this.cwnd));
+        ? Math.min(acked, this.mss * this.maxSlowStartIncrementMss)
+        : Math.max(1, Math.floor((this.mss * this.mss * caSegments) / this.cwnd));
     this.cwnd = Math.max(this.mss, this.cwnd + increment);
   }
 

@@ -10,7 +10,17 @@ export function buildSegment(
   mss: number,
   flags: FlagSet,
   payload: Uint8Array,
+  windowScale?: number,
 ): Segment {
+  const options = flags.has(Flags.Syn)
+    ? [
+        { kind: TcpOptionKind.MaxSegmentSize as const, value: mss },
+        { kind: TcpOptionKind.FipsVersion as const, version: FIPS_VERSION, reserved: 0 },
+        ...(windowScale !== undefined
+          ? [{ kind: TcpOptionKind.WindowScale as const, shift: windowScale }]
+          : []),
+      ]
+    : [];
   return new Segment({
     srcPort: localPort,
     dstPort: remotePort,
@@ -18,12 +28,7 @@ export function buildSegment(
     ...(flags.has(Flags.Ack) ? { ack } : {}),
     flags,
     window,
-    options: flags.has(Flags.Syn)
-      ? [
-          { kind: TcpOptionKind.MaxSegmentSize, value: mss },
-          { kind: TcpOptionKind.FipsVersion, version: FIPS_VERSION, reserved: 0 },
-        ]
-      : [],
+    options,
     payload,
   });
 }

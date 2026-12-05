@@ -1,5 +1,5 @@
 import { Stack } from "./stack.js";
-import { Config, ConnectionId, State } from "./types.js";
+import { Config, ConnectionId, Outbound, State } from "./types.js";
 import { MarkerStatus, SendMarker, WriteWithMarkerResult } from "./marker.js";
 
 export interface FipsServiceContext {
@@ -25,11 +25,27 @@ export interface FipsDatagramEndpoint {
   }): Promise<void>;
 }
 
+const MAX_PENDING_SENDS_PER_PEER = 2048;
+
+interface QueuedSend {
+  bytes: Uint8Array;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+interface PeerSendQueue {
+  items: QueuedSend[];
+  head: number;
+  draining: boolean;
+  drainPromise: Promise<void>;
+}
+
 /** One FSP service with an automatically matching internal TCP listener. */
 export class FipsTcpEndpoint {
   private readonly stack: Stack;
   private readonly unregister: () => void;
-  private operation: Promise<void> = Promise.resolve();
+  private readonly peerQueues = new Map<string, PeerSendQueue>();
+  private disposed = false;
 
   constructor(
     private readonly endpoint: FipsDatagramEndpoint,
@@ -40,50 +56,45 @@ export class FipsTcpEndpoint {
     checkFspServicePort(fspServicePort);
     this.stack = new Stack(config, isnSeed);
     this.stack.listen(fspServicePort);
-    this.unregister = endpoint.registerService(fspServicePort, (context) =>
-      this.enqueue(async () => {
-        const id = fipsPeerId(context.src);
-        if (context.peerId !== undefined && context.peerId !== id) return;
-        this.stack.input(context.src, context.payload, Date.now(), context.peerId ?? id);
-        await this.flush();
-      }),
-    );
+    this.unregister = endpoint.registerService(fspServicePort, async (context) => {
+      if (this.disposed) return;
+      const id = fipsPeerId(context.src);
+      if (context.peerId !== undefined && context.peerId !== id) return;
+      this.stack.input(context.src, context.payload, Date.now(), context.peerId ?? id);
+      await this.flush(false);
+    });
   }
 
   async accept(): Promise<ConnectionId | undefined> {
-    return this.enqueue(() => this.stack.accept(this.fspServicePort));
+    return this.stack.accept(this.fspServicePort);
   }
 
   /** Local allocation priority over authenticated identities, not authorization. */
   async setConnectionReservation(slots: number, eligible: (peer: string) => boolean): Promise<void> {
-    return this.enqueue(() => this.stack.setConnectionReservation(slots, eligible));
+    this.stack.setConnectionReservation(slots, eligible);
   }
 
   async connect(peer: string, nowMs = Date.now()): Promise<ConnectionId> {
-    return this.enqueue(async () => {
-      const id = this.stack.connect(peer, this.fspServicePort, nowMs, fipsPeerId(peer));
+    const id = this.stack.connect(peer, this.fspServicePort, nowMs, fipsPeerId(peer));
+    try {
+      await this.flush(true);
+    } catch (error) {
+      // SYN-SENT closes synchronously. The caller never received this ID, so
+      // release it before preserving the original endpoint send failure.
       try {
-        await this.flush();
-      } catch (error) {
-        // SYN-SENT closes synchronously. The caller never received this ID, so
-        // release it before preserving the original endpoint send failure.
-        try {
-          this.stack.close(id, nowMs);
-        } catch {
-          // The send failure remains the actionable boundary error.
-        }
-        throw error;
+        this.stack.close(id, nowMs);
+      } catch {
+        // The send failure remains the actionable boundary error.
       }
-      return id;
-    });
+      throw error;
+    }
+    return id;
   }
 
   async write(id: ConnectionId, bytes: Uint8Array, nowMs = Date.now()): Promise<number> {
-    return this.enqueue(async () => {
-      const accepted = this.stack.write(id, bytes, nowMs);
-      await this.flush();
-      return accepted;
-    });
+    const accepted = this.stack.write(id, bytes, nowMs);
+    await this.flush(false);
+    return accepted;
   }
 
   /** Accept payload and return an opaque cumulative TCP-ACK boundary. */
@@ -92,88 +103,146 @@ export class FipsTcpEndpoint {
     bytes: Uint8Array,
     nowMs = Date.now(),
   ): Promise<WriteWithMarkerResult> {
-    return this.enqueue(async () => {
-      const result = this.stack.writeWithMarker(id, bytes, nowMs);
-      await this.flush();
-      return result;
-    });
+    const result = this.stack.writeWithMarker(id, bytes, nowMs);
+    await this.flush(false);
+    return result;
   }
 
   async markerStatus(marker: SendMarker): Promise<MarkerStatus> {
-    return this.enqueue(() => this.stack.markerStatus(marker));
+    return this.stack.markerStatus(marker);
   }
 
   async read(id: ConnectionId, max: number, nowMs = Date.now()): Promise<Uint8Array> {
-    return this.enqueue(async () => {
-      const bytes = this.stack.read(id, max, nowMs);
-      await this.flush();
-      return bytes;
-    });
+    const bytes = this.stack.read(id, max, nowMs);
+    await this.flush(false);
+    return bytes;
   }
 
   async close(id: ConnectionId, nowMs = Date.now()): Promise<void> {
-    await this.enqueue(async () => {
-      this.stack.close(id, nowMs);
-      await this.flush();
-    });
+    this.stack.close(id, nowMs);
+    await this.flush(false);
   }
 
   /** Abort a stream after an application-level graceful shutdown deadline. */
   async abort(id: ConnectionId): Promise<void> {
-    await this.enqueue(async () => {
-      this.stack.abort(id);
-      await this.flush();
-    });
+    this.stack.abort(id);
+    await this.flush(false);
   }
 
   async poll(nowMs = Date.now()): Promise<void> {
-    await this.enqueue(async () => {
-      this.stack.poll(nowMs);
-      await this.flush();
-    });
+    this.stack.poll(nowMs);
+    // Dispatch outbound per-peer without stalling poll() behind an unreachable peer's send.
+    this.dispatchOutbound(this.stack.drainOutbound());
   }
 
   async state(id: ConnectionId): Promise<State | undefined> {
-    return this.enqueue(() => this.stack.state(id));
+    return this.stack.state(id);
   }
 
   async isReadClosed(id: ConnectionId): Promise<boolean> {
-    return this.enqueue(() => this.stack.isReadClosed(id));
+    return this.stack.isReadClosed(id);
   }
 
   /** Return the authenticated FIPS identity bound to this stream. */
   async peer(id: ConnectionId): Promise<string | undefined> {
-    return this.enqueue(() => this.stack.peer(id));
+    return this.stack.peer(id);
   }
 
   /** Return the stream's internal `[local, remote]` TCP ports. */
   async ports(id: ConnectionId): Promise<readonly [number, number] | undefined> {
-    return this.enqueue(() => this.stack.ports(id));
+    return this.stack.ports(id);
   }
 
   async dispose(): Promise<void> {
-    await this.operation;
+    this.disposed = true;
     this.unregister();
-  }
-
-  private async flush(): Promise<void> {
-    for (const outbound of this.stack.drainOutbound()) {
-      await this.endpoint.sendDatagram({
-        dst: outbound.peer,
-        srcPort: this.fspServicePort,
-        dstPort: this.fspServicePort,
-        payload: outbound.bytes,
-      });
+    const drains: Promise<void>[] = [];
+    for (const queue of this.peerQueues.values()) {
+      while (queue.head < queue.items.length) {
+        queue.items[queue.head++]?.resolve();
+      }
+      queue.items.length = 0;
+      queue.head = 0;
+      drains.push(queue.drainPromise);
     }
+    this.peerQueues.clear();
+    await Promise.allSettled(drains);
   }
 
-  private enqueue<T>(work: () => T | Promise<T>): Promise<T> {
-    const result = this.operation.then(work, work);
-    this.operation = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
+  private async flush(propagateErrors: boolean): Promise<void> {
+    const promises = this.dispatchOutbound(this.stack.drainOutbound());
+    if (promises.length === 0) return;
+    if (propagateErrors) {
+      await Promise.all(promises);
+      return;
+    }
+    await Promise.allSettled(promises);
+  }
+
+  private dispatchOutbound(outbound: Outbound[]): Promise<void>[] {
+    if (outbound.length === 0) return [];
+    const promises: Promise<void>[] = [];
+    for (const packet of outbound) {
+      const peer = packet.peer;
+      let queue = this.peerQueues.get(peer);
+      if (!queue) {
+        queue = { items: [], head: 0, draining: false, drainPromise: Promise.resolve() };
+        this.peerQueues.set(peer, queue);
+      }
+      const pendingCount = queue.items.length - queue.head;
+      if (pendingCount >= MAX_PENDING_SENDS_PER_PEER) {
+        // Bound memory for stalled/dead peers; TCP retransmission recovers drops.
+        const dropped = queue.items[queue.head++];
+        dropped?.resolve();
+        if (queue.head >= 64 && queue.head * 2 >= queue.items.length) {
+          queue.items.splice(0, queue.head);
+          queue.head = 0;
+        }
+      }
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const done = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      // Prevent unhandled rejections when caller does not await (e.g. poll()).
+      done.catch(() => undefined);
+      queue.items.push({ bytes: packet.bytes, resolve, reject });
+      promises.push(done);
+      if (!queue.draining) {
+        queue.drainPromise = this.drainPeerQueue(peer, queue);
+      }
+    }
+    return promises;
+  }
+
+  private async drainPeerQueue(peer: string, queue: PeerSendQueue): Promise<void> {
+    queue.draining = true;
+    try {
+      while (!this.disposed && queue.head < queue.items.length) {
+        const item = queue.items[queue.head++]!;
+        if (queue.head >= 64 && queue.head * 2 >= queue.items.length) {
+          queue.items.splice(0, queue.head);
+          queue.head = 0;
+        }
+        try {
+          await this.endpoint.sendDatagram({
+            dst: peer,
+            srcPort: this.fspServicePort,
+            dstPort: this.fspServicePort,
+            payload: item.bytes,
+          });
+          item.resolve();
+        } catch (error) {
+          item.reject(error);
+        }
+      }
+    } finally {
+      queue.draining = false;
+      if (queue.head >= queue.items.length && this.peerQueues.get(peer) === queue) {
+        this.peerQueues.delete(peer);
+      }
+    }
   }
 }
 

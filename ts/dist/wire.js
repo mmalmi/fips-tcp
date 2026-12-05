@@ -31,6 +31,7 @@ export var TcpOptionKind;
     TcpOptionKind["EndOfList"] = "end";
     TcpOptionKind["NoOperation"] = "nop";
     TcpOptionKind["MaxSegmentSize"] = "mss";
+    TcpOptionKind["WindowScale"] = "window-scale";
     TcpOptionKind["FipsVersion"] = "fips-version";
     TcpOptionKind["Unknown"] = "unknown";
 })(TcpOptionKind || (TcpOptionKind = {}));
@@ -78,6 +79,10 @@ export class Segment {
     }
     maxSegmentSize() {
         return this.options.find((option) => option.kind === TcpOptionKind.MaxSegmentSize)?.value;
+    }
+    windowScale() {
+        const option = this.options.find((item) => item.kind === TcpOptionKind.WindowScale);
+        return option?.kind === TcpOptionKind.WindowScale ? option.shift : undefined;
     }
     sequenceLength() {
         return this.payload.length + Number(this.flags.has(Flags.Syn)) + Number(this.flags.has(Flags.Fin));
@@ -152,6 +157,12 @@ function encodeOption(option) {
             checkU16(option.value, "MSS");
             return Uint8Array.of(2, 4, option.value >>> 8, option.value & 0xff);
         }
+        case TcpOptionKind.WindowScale: {
+            if (!Number.isInteger(option.shift) || option.shift < 0 || option.shift > 14) {
+                throw new Error("window scale shift must be between 0 and 14");
+            }
+            return Uint8Array.of(3, 3, option.shift);
+        }
         case TcpOptionKind.FipsVersion:
             return Uint8Array.of(FIPS_OPTION_KIND, 4, option.version, option.reserved);
         case TcpOptionKind.Unknown: {
@@ -185,6 +196,11 @@ function decodeOptions(bytes) {
             if (length !== 4)
                 throw new Error("malformed MSS option");
             options.push({ kind: TcpOptionKind.MaxSegmentSize, value: (data[0] << 8) | data[1] });
+        }
+        else if (kind === 3) {
+            if (length !== 3)
+                throw new Error("malformed window scale option");
+            options.push({ kind: TcpOptionKind.WindowScale, shift: Math.min(14, data[0]) });
         }
         else if (kind === FIPS_OPTION_KIND) {
             if (length !== 4)

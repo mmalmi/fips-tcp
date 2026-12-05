@@ -2,10 +2,25 @@ import { u32 } from "./seq.js";
 import { Flags } from "./wire.js";
 // Reopening receive capacity is not a loss signal. Existing FIPS peers reduce
 // their window while buffering out-of-order data; keep counting those ACKs.
-// The caller must pass the window before applying this segment's new value.
-export const isDuplicateAckCandidate = (segment, sendUna, remoteWindow) => segment.ack === sendUna && segment.payload.length === 0 &&
+// The caller must pass the scaled window before applying this segment's new value.
+export const isDuplicateAckCandidate = (segment, sendUna, remoteWindow, scaledWindow = segment.window) => segment.ack === sendUna && segment.payload.length === 0 &&
     !segment.flags.has(Flags.Syn) && !segment.flags.has(Flags.Fin) &&
-    segment.window <= remoteWindow;
+    scaledWindow <= remoteWindow;
+export const localWindowScaleShift = (receiveBuffer) => {
+    if (receiveBuffer <= 0xffff)
+        return undefined;
+    let shift = 1;
+    while (shift < 14 && (0xffff << shift) < receiveBuffer)
+        shift += 1;
+    return shift;
+};
+export const shouldSendWindowUpdate = (count, previousWindow, currentWindow, lastAdvertisedWindow, minDelta, mss) => {
+    if (count <= 0 || currentWindow <= previousWindow)
+        return false;
+    if (minDelta <= 1)
+        return true;
+    return lastAdvertisedWindow < mss || currentWindow - lastAdvertisedWindow >= minDelta;
+};
 export const openUpdate = (segments = []) => ({
     segments,
     accepted: false,

@@ -20,6 +20,7 @@ export declare enum TcpOptionKind {
     EndOfList = "end",
     NoOperation = "nop",
     MaxSegmentSize = "mss",
+    WindowScale = "window-scale",
     FipsVersion = "fips-version",
     Unknown = "unknown"
 }
@@ -30,6 +31,9 @@ export type TcpOption = {
 } | {
     kind: TcpOptionKind.MaxSegmentSize;
     value: number;
+} | {
+    kind: TcpOptionKind.WindowScale;
+    shift: number;
 } | {
     kind: TcpOptionKind.FipsVersion;
     version: number;
@@ -62,6 +66,7 @@ export declare class Segment {
     fipsVersion(): number | undefined;
     supportsFipsVersion(expected: number): boolean;
     maxSegmentSize(): number | undefined;
+    windowScale(): number | undefined;
     sequenceLength(): number;
     encode(): Uint8Array;
     static decode(bytes: Uint8Array): Segment;

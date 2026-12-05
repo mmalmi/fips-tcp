@@ -28,11 +28,36 @@ export interface AckOutcome {
 
 // Reopening receive capacity is not a loss signal. Existing FIPS peers reduce
 // their window while buffering out-of-order data; keep counting those ACKs.
-// The caller must pass the window before applying this segment's new value.
-export const isDuplicateAckCandidate = (segment: Segment, sendUna: number, remoteWindow: number): boolean =>
+// The caller must pass the scaled window before applying this segment's new value.
+export const isDuplicateAckCandidate = (
+  segment: Segment,
+  sendUna: number,
+  remoteWindow: number,
+  scaledWindow = segment.window,
+): boolean =>
   segment.ack === sendUna && segment.payload.length === 0 &&
   !segment.flags.has(Flags.Syn) && !segment.flags.has(Flags.Fin) &&
-  segment.window <= remoteWindow;
+  scaledWindow <= remoteWindow;
+
+export const localWindowScaleShift = (receiveBuffer: number): number | undefined => {
+  if (receiveBuffer <= 0xffff) return undefined;
+  let shift = 1;
+  while (shift < 14 && (0xffff << shift) < receiveBuffer) shift += 1;
+  return shift;
+};
+
+export const shouldSendWindowUpdate = (
+  count: number,
+  previousWindow: number,
+  currentWindow: number,
+  lastAdvertisedWindow: number,
+  minDelta: number,
+  mss: number,
+): boolean => {
+  if (count <= 0 || currentWindow <= previousWindow) return false;
+  if (minDelta <= 1) return true;
+  return lastAdvertisedWindow < mss || currentWindow - lastAdvertisedWindow >= minDelta;
+};
 
 export const openUpdate = (segments: Segment[] = []): ConnectionUpdate => ({
   segments,

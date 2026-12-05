@@ -11,7 +11,12 @@ export const DEFAULT_CONFIG = Object.freeze({
     maxRetransmissions: 8,
     finWait2Ms: 60_000,
     timeWaitMs: 30_000,
+    initialCwndSegments: 2,
+    windowUpdateMinBytes: 1,
+    ackEverySegments: 1,
 });
+export const MAX_WINDOW_SCALE_SHIFT = 14;
+export const MAX_RECEIVE_BUFFER = 0xffff << MAX_WINDOW_SCALE_SHIFT;
 export var State;
 (function (State) {
     State["SynSent"] = "syn-sent";
@@ -34,8 +39,16 @@ export function makeConfig(overrides = {}) {
     if (config.mss > 0xffff)
         throw new Error("MSS must fit in a u16");
     positiveInteger(config.receiveBuffer, "receive buffer");
-    if (config.receiveBuffer > 0xffff)
-        throw new Error("receive buffer must be at most 65535 bytes");
+    if (config.receiveBuffer > MAX_RECEIVE_BUFFER) {
+        throw new Error(`receive buffer must be at most ${MAX_RECEIVE_BUFFER} bytes`);
+    }
+    positiveInteger(config.initialCwndSegments, "initial congestion window");
+    if (config.initialCwndSegments > 64)
+        throw new Error("initial congestion window must be at most 64 segments");
+    positiveInteger(config.windowUpdateMinBytes, "window update threshold");
+    positiveInteger(config.ackEverySegments, "ACK cadence");
+    if (config.ackEverySegments > 16)
+        throw new Error("ACK cadence must be at most 16 segments");
     positiveInteger(config.sendBuffer, "send buffer");
     positiveInteger(config.maxConnections, "connection limit");
     positiveInteger(config.maxConnectionsPerPeer, "per-peer connection limit");
