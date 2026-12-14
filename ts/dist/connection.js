@@ -4,7 +4,7 @@ import { buildSegment, resetResponse } from "./segment.js";
 import { after, before, beforeOrEqual, distance, inClosedInterval, u32 } from "./seq.js";
 import { State } from "./types.js";
 import { FIPS_VERSION, FlagSet, Flags } from "./wire.js";
-import { isDuplicateAckCandidate, localWindowScaleShift, openUpdate, reassemblyEnd, shouldSendWindowUpdate, trackedEnd, } from "./connection-types.js";
+import { buildReassemblyChunk, computeNextPollAt, isDuplicateAckCandidate, localWindowScaleShift, openUpdate, reassemblyEnd, shouldSendWindowUpdate, trackedEnd, } from "./connection-types.js";
 import { PersistTimer } from "./persist.js";
 import { resetAction } from "./reset.js";
 import { SendProgress } from "./marker.js";
@@ -199,10 +199,24 @@ export class Connection {
         void config;
         return openUpdate();
     }
+    closeDeadline() {
+        return this.state === State.FinWait2 ? this.finWait2UntilMs : this.state === State.TimeWait ? this.timeWaitUntilMs : undefined;
+    }
+    hasActiveTimer() {
+        return this.unacked.length > 0 || this.sendQueue.length > 0 || this.unackedDataSegments > 0 ||
+            this.closeDeadline() !== undefined || (this.remoteWindow === 0 && this.closeRequested);
+    }
+    nextPollAt(nowMs, config) {
+        return computeNextPollAt(nowMs, {
+            closeDeadline: this.closeDeadline(), remoteWindow: this.remoteWindow, closeRequested: this.closeRequested,
+            hasProbePayload: this.sendQueue.length > 0 || this.unackedBytes > 0,
+            persistProbeCount: this.persist.probeCount(), persistNextProbeMs: this.persist.nextProbeMs(),
+            maxRetransmissions: config.maxRetransmissions, oldestUnackedSentAtMs: this.unacked[0]?.sentAtMs,
+            rtoMs: this.rtt.timeoutMs(), unackedDataSegments: this.unackedDataSegments,
+        });
+    }
     poll(nowMs, config) {
-        const closeDeadline = this.state === State.FinWait2
-            ? this.finWait2UntilMs
-            : this.state === State.TimeWait ? this.timeWaitUntilMs : undefined;
+        const closeDeadline = this.closeDeadline();
         if (closeDeadline !== undefined && nowMs >= closeDeadline) {
             return { segments: [], accepted: false, closed: true };
         }
@@ -297,32 +311,11 @@ export class Connection {
             this.unackedDataSegments += 1;
     }
     insertReceived(seq, payload, fin, config) {
-        const originalEnd = u32(seq + payload.length);
-        let start = seq;
-        let data = payload;
-        if (before(start, this.recvNxt)) {
-            const trim = distance(start, this.recvNxt);
-            if (trim >= data.length) {
-                data = new Uint8Array();
-                start = this.recvNxt;
-            }
-            else {
-                data = data.subarray(trim);
-                start = this.recvNxt;
-            }
-        }
-        const window = this.availableWindow();
-        const offset = distance(this.recvNxt, start);
-        if (after(start, this.recvNxt) && offset >= window)
+        const chunk = buildReassemblyChunk(seq, payload, fin, this.recvNxt, this.availableWindow(), before, after, distance);
+        if (chunk === undefined)
             return;
-        const allowed = Math.min(data.length, Math.max(0, window - offset));
-        const keptFin = fin && allowed === data.length && originalEnd === u32(start + data.length);
-        const chunk = { seq: start, payload: data.slice(0, allowed), fin: keptFin };
-        if (chunk.payload.length === 0 && !chunk.fin)
+        if (this.reassembly.some((existing) => existing.seq === chunk.seq && reassemblyEnd(existing) === reassemblyEnd(chunk)))
             return;
-        if (this.reassembly.some((existing) => existing.seq === chunk.seq && reassemblyEnd(existing) === reassemblyEnd(chunk))) {
-            return;
-        }
         if (this.reassembly.length < config.maxReassemblySegments)
             this.reassembly.push(chunk);
     }

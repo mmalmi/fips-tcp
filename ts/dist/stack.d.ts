@@ -5,6 +5,7 @@ export declare class Stack {
     private readonly listeners;
     private readonly accepts;
     private readonly connections;
+    private readonly timerConnections;
     private readonly lookup;
     private outbound;
     private nextConnectionId;
@@ -25,6 +26,13 @@ export declare class Stack {
     connect(peer: string, remotePort: number, nowMs: number, peerId?: string): ConnectionId;
     connectFromWithIsn(peer: string, localPort: number, remotePort: number, isn: number, nowMs: number, peerId?: string): ConnectionId;
     input(peer: string, bytes: Uint8Array, nowMs: number, peerId?: string): void;
+    /**
+     * Earliest time at which `poll` can advance a protocol timer.
+     *
+     * Returns `undefined` when all retained connections can sleep until incoming
+     * datagrams or application writes.
+     */
+    nextPollAt(nowMs: number): number | undefined;
     poll(nowMs: number): void;
     write(id: ConnectionId, bytes: Uint8Array, nowMs: number): number;
     /** Accept payload and return its ACK boundary; an empty payload is a barrier. */
@@ -40,6 +48,7 @@ export declare class Stack {
     ports(id: ConnectionId): readonly [number, number] | undefined;
     drainOutbound(): Outbound[];
     private finishUpdate;
+    private syncTimer;
     private emit;
     private emitReset;
     private removeConnection;

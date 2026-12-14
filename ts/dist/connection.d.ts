@@ -46,6 +46,9 @@ export declare class Connection {
     write(bytes: Uint8Array, nowMs: number, config: Config): [number, Segment[]];
     read(max: number): [Uint8Array, Segment[]];
     close(nowMs: number, config: Config): ConnectionUpdate;
+    closeDeadline(): number | undefined;
+    hasActiveTimer(): boolean;
+    nextPollAt(nowMs: number, config: Config): number | undefined;
     poll(nowMs: number, config: Config): ConnectionUpdate;
     private applyAck;
     private receiveStreamData;

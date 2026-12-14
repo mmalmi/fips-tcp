@@ -9,6 +9,7 @@ export class Stack {
     listeners = new Set();
     accepts = new Map();
     connections = new Map();
+    timerConnections = new Set();
     lookup = new Map();
     outbound = [];
     nextConnectionId = 1;
@@ -74,6 +75,7 @@ export class Stack {
         const [connection, segments] = Connection.client(peer, localPort, remotePort, isn, nowMs, this.config, peerId);
         this.lookup.set(key, id);
         this.connections.set(id, connection);
+        this.syncTimer(id, connection);
         this.emit(id, segments);
         return id;
     }
@@ -97,6 +99,7 @@ export class Stack {
                 const [connection, segments] = Connection.server(peer, segment, this.nextIsn(), nowMs, this.config, peerId);
                 this.lookup.set(key, id);
                 this.connections.set(id, connection);
+                this.syncTimer(id, connection);
                 this.emit(id, segments);
                 return;
             }
@@ -121,9 +124,38 @@ export class Stack {
         }
         this.finishUpdate(id, update);
     }
+    /**
+     * Earliest time at which `poll` can advance a protocol timer.
+     *
+     * Returns `undefined` when all retained connections can sleep until incoming
+     * datagrams or application writes.
+     */
+    nextPollAt(nowMs) {
+        checkNow(nowMs);
+        if (this.timerConnections.size === 0)
+            return undefined;
+        let earliest;
+        for (const id of this.timerConnections) {
+            const connection = this.connections.get(id);
+            if (connection === undefined)
+                continue;
+            const due = connection.nextPollAt(nowMs, this.config);
+            if (due !== undefined && (earliest === undefined || due < earliest)) {
+                earliest = due;
+            }
+        }
+        return earliest;
+    }
     poll(nowMs) {
         checkNow(nowMs);
-        for (const [id, connection] of [...this.connections.entries()]) {
+        if (this.timerConnections.size === 0)
+            return;
+        for (const id of [...this.timerConnections]) {
+            const connection = this.connections.get(id);
+            if (connection === undefined) {
+                this.timerConnections.delete(id);
+                continue;
+            }
             this.finishUpdate(id, connection.poll(nowMs, this.config));
         }
     }
@@ -136,6 +168,7 @@ export class Stack {
         const connection = this.requireConnection(id);
         const [accepted, segments] = connection.write(bytes, nowMs, this.config);
         const marker = connection.sendProgress.marker(id);
+        this.syncTimer(id, connection);
         this.emit(id, segments);
         return { accepted, marker };
     }
@@ -146,7 +179,9 @@ export class Stack {
     }
     read(id, max, nowMs) {
         checkNow(nowMs);
-        const [bytes, segments] = this.requireConnection(id).read(max);
+        const connection = this.requireConnection(id);
+        const [bytes, segments] = connection.read(max);
+        this.syncTimer(id, connection);
         this.emit(id, segments);
         return bytes;
     }
@@ -186,8 +221,19 @@ export class Stack {
     }
     finishUpdate(id, update) {
         this.emit(id, update.segments);
-        if (update.closed)
+        if (update.closed) {
             this.removeConnection(id);
+            return;
+        }
+        const connection = this.connections.get(id);
+        if (connection !== undefined)
+            this.syncTimer(id, connection);
+    }
+    syncTimer(id, connection) {
+        if (connection.hasActiveTimer())
+            this.timerConnections.add(id);
+        else
+            this.timerConnections.delete(id);
     }
     emit(id, segments) {
         const peer = this.connections.get(id)?.peer;
@@ -204,6 +250,7 @@ export class Stack {
         if (connection === undefined)
             return;
         this.connections.delete(id);
+        this.timerConnections.delete(id);
         this.lookup.delete(connectionKey(connection.peerId, connection.localPort, connection.remotePort));
     }
     requireConnection(id) {

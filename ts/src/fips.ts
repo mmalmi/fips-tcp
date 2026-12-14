@@ -129,6 +129,11 @@ export class FipsTcpEndpoint {
     await this.flush(true);
   }
 
+  /** Earliest millisecond timestamp at which `poll()` has timer work, or `undefined` when idle. */
+  nextPollAt(nowMs = Date.now()): number | undefined {
+    return this.stack.nextPollAt(nowMs);
+  }
+
   async poll(nowMs = Date.now()): Promise<void> {
     this.stack.poll(nowMs);
     // Dispatch outbound per-peer without stalling poll() behind an unreachable peer's send.

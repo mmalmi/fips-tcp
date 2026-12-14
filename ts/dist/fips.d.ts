@@ -39,6 +39,8 @@ export declare class FipsTcpEndpoint {
     close(id: ConnectionId, nowMs?: number): Promise<void>;
     /** Abort a stream after an application-level graceful shutdown deadline. */
     abort(id: ConnectionId): Promise<void>;
+    /** Earliest millisecond timestamp at which `poll()` has timer work, or `undefined` when idle. */
+    nextPollAt(nowMs?: number): number | undefined;
     poll(nowMs?: number): Promise<void>;
     state(id: ConnectionId): Promise<State | undefined>;
     isReadClosed(id: ConnectionId): Promise<boolean>;

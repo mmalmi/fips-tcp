@@ -20,4 +20,10 @@ export class PersistTimer {
         const delay = Math.min(config.maxRtoMs, config.initialRtoMs * 2 ** Math.min(16, this.probes));
         this.nextMs = nowMs + delay;
     }
+    nextProbeMs() {
+        return this.nextMs;
+    }
+    probeCount() {
+        return this.probes;
+    }
 }

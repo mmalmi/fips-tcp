@@ -26,4 +26,12 @@ export class PersistTimer {
     );
     this.nextMs = nowMs + delay;
   }
+
+  nextProbeMs(): number | undefined {
+    return this.nextMs;
+  }
+
+  probeCount(): number {
+    return this.probes;
+  }
 }

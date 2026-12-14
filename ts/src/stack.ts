@@ -13,6 +13,7 @@ export class Stack {
   private readonly listeners = new Set<number>();
   private readonly accepts = new Map<number, ConnectionId[]>();
   private readonly connections = new Map<ConnectionId, Connection>();
+  private readonly timerConnections = new Set<ConnectionId>();
   private readonly lookup = new Map<string, ConnectionId>();
   private outbound: Outbound[] = [];
   private nextConnectionId = 1;
@@ -95,6 +96,7 @@ export class Stack {
     );
     this.lookup.set(key, id);
     this.connections.set(id, connection);
+    this.syncTimer(id, connection);
     this.emit(id, segments);
     return id;
   }
@@ -128,6 +130,7 @@ export class Stack {
         );
         this.lookup.set(key, id);
         this.connections.set(id, connection);
+        this.syncTimer(id, connection);
         this.emit(id, segments);
         return;
       }
@@ -152,9 +155,36 @@ export class Stack {
     this.finishUpdate(id, update);
   }
 
+  /**
+   * Earliest time at which `poll` can advance a protocol timer.
+   *
+   * Returns `undefined` when all retained connections can sleep until incoming
+   * datagrams or application writes.
+   */
+  nextPollAt(nowMs: number): number | undefined {
+    checkNow(nowMs);
+    if (this.timerConnections.size === 0) return undefined;
+    let earliest: number | undefined;
+    for (const id of this.timerConnections) {
+      const connection = this.connections.get(id);
+      if (connection === undefined) continue;
+      const due = connection.nextPollAt(nowMs, this.config);
+      if (due !== undefined && (earliest === undefined || due < earliest)) {
+        earliest = due;
+      }
+    }
+    return earliest;
+  }
+
   poll(nowMs: number): void {
     checkNow(nowMs);
-    for (const [id, connection] of [...this.connections.entries()]) {
+    if (this.timerConnections.size === 0) return;
+    for (const id of [...this.timerConnections]) {
+      const connection = this.connections.get(id);
+      if (connection === undefined) {
+        this.timerConnections.delete(id);
+        continue;
+      }
       this.finishUpdate(id, connection.poll(nowMs, this.config));
     }
   }
@@ -169,6 +199,7 @@ export class Stack {
     const connection = this.requireConnection(id);
     const [accepted, segments] = connection.write(bytes, nowMs, this.config);
     const marker = connection.sendProgress.marker(id);
+    this.syncTimer(id, connection);
     this.emit(id, segments);
     return { accepted, marker };
   }
@@ -181,7 +212,9 @@ export class Stack {
 
   read(id: ConnectionId, max: number, nowMs: number): Uint8Array {
     checkNow(nowMs);
-    const [bytes, segments] = this.requireConnection(id).read(max);
+    const connection = this.requireConnection(id);
+    const [bytes, segments] = connection.read(max);
+    this.syncTimer(id, connection);
     this.emit(id, segments);
     return bytes;
   }
@@ -228,7 +261,17 @@ export class Stack {
 
   private finishUpdate(id: ConnectionId, update: ConnectionUpdate): void {
     this.emit(id, update.segments);
-    if (update.closed) this.removeConnection(id);
+    if (update.closed) {
+      this.removeConnection(id);
+      return;
+    }
+    const connection = this.connections.get(id);
+    if (connection !== undefined) this.syncTimer(id, connection);
+  }
+
+  private syncTimer(id: ConnectionId, connection: Connection): void {
+    if (connection.hasActiveTimer()) this.timerConnections.add(id);
+    else this.timerConnections.delete(id);
   }
 
   private emit(id: ConnectionId, segments: Segment[]): void {
@@ -245,6 +288,7 @@ export class Stack {
     const connection = this.connections.get(id);
     if (connection === undefined) return;
     this.connections.delete(id);
+    this.timerConnections.delete(id);
     this.lookup.delete(connectionKey(connection.peerId, connection.localPort, connection.remotePort));
   }
 
