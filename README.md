@@ -4,11 +4,6 @@ TCP/FIPS provides reliable ordered byte streams directly over authenticated
 FIPS service datagrams. It has no IP layer, IP addresses, TUN device, TLS, or
 second encryption layer.
 
-The Rust endpoint adapter targets the
-[Nostr VPN FIPS implementation](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/fips),
-which descends from the
-[original FIPS implementation](https://github.com/jmcorgan/fips).
-
 The application explicitly chooses the outer FSP service port when binding the
 adapter. Inside that authenticated peer-to-peer channel, the normal TCP header
 supplies connection ports, byte sequence numbers, cumulative acknowledgments,
