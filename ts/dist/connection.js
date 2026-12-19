@@ -300,7 +300,7 @@ export class Connection {
     }
     receiveStreamData(segment, nowMs, config, output) {
         const previousRecvNxt = this.recvNxt;
-        this.insertReceived(segment.seq, segment.payload, segment.flags.has(Flags.Fin), config);
+        this.insertReceived(segment.seq, segment.payload, segment.flags.has(Flags.Fin), config, nowMs);
         this.drainReassembly(nowMs, config);
         const mustAck = this.ackEverySegments <= 1 || segment.flags.has(Flags.Fin) || this.readClosed ||
             this.recvNxt === previousRecvNxt || this.reassembly.length > 0 ||
@@ -310,10 +310,18 @@ export class Connection {
         else
             this.unackedDataSegments += 1;
     }
-    insertReceived(seq, payload, fin, config) {
+    insertReceived(seq, payload, fin, config, nowMs) {
         const chunk = buildReassemblyChunk(seq, payload, fin, this.recvNxt, this.availableWindow(), before, after, distance);
         if (chunk === undefined)
             return;
+        // A gap filler needs no free out-of-order slot. The chunk already fits the receive window.
+        if (chunk.seq === this.recvNxt) {
+            this.recvQueue.push(chunk.payload);
+            this.recvNxt = reassemblyEnd(chunk);
+            if (chunk.fin)
+                this.onRemoteFin(nowMs, config);
+            return;
+        }
         if (this.reassembly.some((existing) => existing.seq === chunk.seq && reassemblyEnd(existing) === reassemblyEnd(chunk)))
             return;
         if (this.reassembly.length < config.maxReassemblySegments)

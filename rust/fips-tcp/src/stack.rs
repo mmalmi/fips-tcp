@@ -668,12 +668,19 @@ impl<P: Clone> Connection<P> {
         output: &mut Vec<Segment>,
     ) {
         let fin = segment.flags.contains(Flags::FIN);
-        self.insert_received(segment.seq, &segment.payload, fin, config);
+        self.insert_received(segment.seq, &segment.payload, fin, config, now_ms);
         self.drain_reassembly(now_ms, config);
         output.push(self.ack_segment());
     }
 
-    fn insert_received(&mut self, seq: u32, payload: &[u8], fin: bool, config: &Config) {
+    fn insert_received(
+        &mut self,
+        seq: u32,
+        payload: &[u8],
+        fin: bool,
+        config: &Config,
+        now_ms: u64,
+    ) {
         let original_end = seq.wrapping_add(payload.len() as u32);
         let mut start = seq;
         let mut data = payload;
@@ -695,6 +702,17 @@ impl<P: Clone> Connection<P> {
         let allowed = data.len().min(window.saturating_sub(offset));
         let kept_fin =
             fin && allowed == data.len() && original_end == start.wrapping_add(data.len() as u32);
+        // A gap filler needs no free out-of-order slot. The bytes already fit
+        // the receive window, so commit them before draining queued segments.
+        if start == self.recv_nxt {
+            self.recv_queue.extend(&data[..allowed]);
+            self.recv_nxt = self.recv_nxt.wrapping_add(allowed as u32);
+            if kept_fin {
+                self.recv_nxt = self.recv_nxt.wrapping_add(1);
+                self.on_remote_fin(now_ms, config);
+            }
+            return;
+        }
         let chunk = ReassemblySegment {
             seq: start,
             payload: data[..allowed].to_vec(),

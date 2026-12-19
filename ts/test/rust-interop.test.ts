@@ -392,3 +392,27 @@ function admissionSyn(port: number): Uint8Array {
     options: [{ kind: TcpOptionKind.FipsVersion, version: FIPS_VERSION, reserved: 0 }],
   }).encode();
 }
+
+test("both receivers close a gap with all reassembly slots occupied", async () => {
+  const pair = new CrossPair();
+  pairs.push(pair);
+  await pair.rustCommand({ op: "listen", port: 443 });
+  const client = pair.ts.connect("rust", 443, 0);
+  await pair.settle();
+  const server = Number(await pair.rustCommand({ op: "accept", port: 443 }));
+  // Shared wire vector: 128 one-byte fragments in reverse order, then byte 0 twice.
+  const input = Uint8Array.from({ length: 129 }, (_, i) => i);
+  pair.ts.write(client, input, 0);
+  await pair.rustCommand({ op: "write", id: server, bytes: toHex(input), now: 0 });
+  const split = (packets: Uint8Array[]) => packets.flatMap(bytes => {
+    const data = Segment.decode(bytes);
+    expect(data.payload).toEqual(input);
+    return [...input].reverse().concat(0).map(offset => new Segment({
+      ...data, ack: data.ack!, seq: (data.seq + offset) >>> 0, payload: data.payload.slice(offset, offset + 1),
+    }).encode());
+  });
+  await pair.step((ts, rs) => [split(ts), split(rs)]);
+  expect(pair.ts.read(client, 256, 0)).toEqual(input);
+  expect(await pair.rustCommand({ op: "read", id: server, max: 256, now: 0 })).toBe(toHex(input));
+  await pair.settle();
+});
